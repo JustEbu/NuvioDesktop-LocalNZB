@@ -8,6 +8,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import com.nuvio.app.core.storage.DesktopStorage
 import com.nuvio.app.features.streams.StreamItem
+import com.sun.jna.Memory
+import com.sun.jna.Native
+import com.sun.jna.Platform
+import com.sun.jna.Pointer
+import com.sun.jna.Structure
+import com.sun.jna.win32.StdCallLibrary
 import java.awt.FileDialog
 import java.awt.Frame
 import java.io.BufferedInputStream
@@ -34,9 +40,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 import javax.xml.XMLConstants
 import javax.xml.parsers.SAXParserFactory
 import kotlin.concurrent.thread
+import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -175,7 +183,29 @@ internal actual fun rememberLocalNzbController(): LocalNzbController {
     }
 }
 
-private suspend fun pickWindowsNzbFile(): File? = withContext(Dispatchers.IO) {
+private suspend fun pickWindowsNzbFile(): File? {
+    if (!Platform.isWindows()) {
+        return withContext(Dispatchers.IO) { pickAwtFallbackBlocking() }
+    }
+    val ownerHwnd = withContext(Dispatchers.Main) {
+        val activeFrame = Frame.getFrames().firstOrNull { it.isShowing }
+        activeFrame?.let { runCatching { Native.getWindowPointer(it) }.getOrNull() }
+    }
+    return suspendCancellableCoroutine { cont ->
+        thread(isDaemon = true, name = "local-nzb-win-picker") {
+            val result = runCatching { openModernWindowsNzbDialog(ownerHwnd) }
+            if (result.isSuccess) {
+                cont.resume(result.getOrNull())
+            } else {
+                runCatching { pickAwtFallbackBlocking() }
+                    .onSuccess { cont.resume(it) }
+                    .onFailure { cont.resume(null) }
+            }
+        }
+    }
+}
+
+private fun pickAwtFallbackBlocking(): File? {
     val activeFrame = Frame.getFrames().firstOrNull { it.isShowing }
     val dialog = FileDialog(activeFrame, "NZB-Datei auswählen", FileDialog.LOAD).apply {
         file = "*.nzb"
@@ -184,9 +214,106 @@ private suspend fun pickWindowsNzbFile(): File? = withContext(Dispatchers.IO) {
         }
         isVisible = true
     }
-    val dir = dialog.directory ?: return@withContext null
-    val name = dialog.file ?: return@withContext null
-    File(dir, name).takeIf { it.isFile }
+    val dir = dialog.directory ?: return null
+    val name = dialog.file ?: return null
+    return File(dir, name).takeIf { it.isFile }
+}
+
+@Structure.FieldOrder(
+    "lStructSize",
+    "hwndOwner",
+    "hInstance",
+    "lpstrFilter",
+    "lpstrCustomFilter",
+    "nMaxCustFilter",
+    "nFilterIndex",
+    "lpstrFile",
+    "nMaxFile",
+    "lpstrFileTitle",
+    "nMaxFileTitle",
+    "lpstrInitialDir",
+    "lpstrTitle",
+    "Flags",
+    "nFileOffset",
+    "nFileExtension",
+    "lpstrDefExt",
+    "lCustData",
+    "lpfnHook",
+    "lpTemplateName",
+    "pvReserved",
+    "dwReserved",
+    "FlagsEx",
+)
+internal class OpenFileNameW : Structure() {
+    @JvmField var lStructSize: Int = 0
+    @JvmField var hwndOwner: Pointer? = null
+    @JvmField var hInstance: Pointer? = null
+    @JvmField var lpstrFilter: Pointer? = null
+    @JvmField var lpstrCustomFilter: Pointer? = null
+    @JvmField var nMaxCustFilter: Int = 0
+    @JvmField var nFilterIndex: Int = 0
+    @JvmField var lpstrFile: Pointer? = null
+    @JvmField var nMaxFile: Int = 0
+    @JvmField var lpstrFileTitle: Pointer? = null
+    @JvmField var nMaxFileTitle: Int = 0
+    @JvmField var lpstrInitialDir: Pointer? = null
+    @JvmField var lpstrTitle: Pointer? = null
+    @JvmField var Flags: Int = 0
+    @JvmField var nFileOffset: Short = 0
+    @JvmField var nFileExtension: Short = 0
+    @JvmField var lpstrDefExt: Pointer? = null
+    @JvmField var lCustData: Pointer? = null
+    @JvmField var lpfnHook: Pointer? = null
+    @JvmField var lpTemplateName: Pointer? = null
+    @JvmField var pvReserved: Pointer? = null
+    @JvmField var dwReserved: Int = 0
+    @JvmField var FlagsEx: Int = 0
+}
+
+private interface ComDlg32 : StdCallLibrary {
+    fun GetOpenFileNameW(lpofn: OpenFileNameW): Boolean
+    fun CommDlgExtendedError(): Int
+
+    companion object {
+        val INSTANCE: ComDlg32 = Native.load("comdlg32", ComDlg32::class.java)
+    }
+}
+
+private fun openModernWindowsNzbDialog(ownerHwnd: Pointer?): File? {
+    val filterChars = "NZB-Dateien (*.nzb)\u0000*.nzb\u0000Alle Dateien (*.*)\u0000*.*\u0000\u0000".toCharArray()
+    val filterMem = Memory(filterChars.size * 2L).apply { write(0L, filterChars, 0, filterChars.size) }
+
+    val titleChars = "NZB-Datei auswählen\u0000".toCharArray()
+    val titleMem = Memory(titleChars.size * 2L).apply { write(0L, titleChars, 0, titleChars.size) }
+
+    val defExtChars = "nzb\u0000".toCharArray()
+    val defExtMem = Memory(defExtChars.size * 2L).apply { write(0L, defExtChars, 0, defExtChars.size) }
+
+    val maxChars = 4096
+    val fileBuf = Memory(maxChars * 2L).apply { clear() }
+
+    val ofn = OpenFileNameW().apply {
+        lStructSize = size()
+        hwndOwner = ownerHwnd
+        lpstrFilter = filterMem
+        nFilterIndex = 1
+        lpstrFile = fileBuf
+        nMaxFile = maxChars
+        lpstrTitle = titleMem
+        lpstrDefExt = defExtMem
+        // OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR (ohne OFN_ENABLEHOOK -> moderner Win11-Explorer)
+        Flags = 0x00080000 or 0x00001000 or 0x00000800 or 0x00000008
+    }
+
+    val ok = ComDlg32.INSTANCE.GetOpenFileNameW(ofn)
+    val selectedPath = if (ok) fileBuf.getWideString(0L) else null
+    if (!ok) {
+        val err = ComDlg32.INSTANCE.CommDlgExtendedError()
+        if (err != 0) error("CommDlgExtendedError=$err")
+        return null
+    }
+    check(filterMem.size() > 0 && titleMem.size() > 0 && defExtMem.size() > 0)
+    return selectedPath?.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.isFile }
 }
 
 private class DesktopLocalNzbServer(private val nzbFile: File) : Closeable {
