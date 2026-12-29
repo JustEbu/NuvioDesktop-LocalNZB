@@ -24,7 +24,7 @@
 
 ## Get the Windows installer
 
-- Download the latest Windows x64 `.msi` from **[Releases → `latest-local-nzb`](https://github.com/JustEbu/NuvioDesktop-LocalNZB/releases/tag/latest-local-nzb)** *(never expires, built and updated automatically via GitHub Actions)*.
+- Download the latest Windows x64 `.msi` from **[Releases → `latest-local-nzb`](https://github.com/JustEbu/NuvioDesktop-LocalNZB/releases/tag/latest-local-nzb)**.
 - In the app, go to **Settings → Usenet** and add at least one **NNTP provider** (no indexer required).
 - Open the **Search** tab and click **Open NZB file**.
 - *(Note: Unsigned fork builds may be blocked on Windows 11 if Smart App Control is enabled.)*
