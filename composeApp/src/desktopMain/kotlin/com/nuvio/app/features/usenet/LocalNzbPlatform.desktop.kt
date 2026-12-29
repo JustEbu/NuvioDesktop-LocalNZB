@@ -19,11 +19,13 @@ import java.awt.Frame
 import java.io.BufferedInputStream
 import java.io.BufferedReader
 import java.io.Closeable
+import java.io.EOFException
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.FilenameFilter
 import java.io.IOException
+import java.io.InputStream
 import java.io.InputStreamReader
 import java.io.OutputStream
 import java.io.StringReader
@@ -36,7 +38,10 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.zip.GZIPInputStream
+import java.util.zip.ZipException
 import javax.xml.XMLConstants
 import javax.xml.parsers.SAXParserFactory
 import kotlin.concurrent.thread
@@ -81,7 +86,7 @@ internal actual object LocalNzbPlatform {
         get() = DesktopUsenetEngineBinary.isAvailable
 }
 
-private class LocalNzbUserError(val messageRes: StringResource, val arg: String? = null) : Exception()
+internal class LocalNzbUserError(val messageRes: StringResource, val arg: String? = null) : Exception()
 
 private suspend fun Throwable.toLocalNzbMessage(fallback: StringResource): String = when (this) {
     is LocalNzbUserError -> if (arg != null) getString(messageRes, arg) else getString(messageRes)
@@ -237,9 +242,10 @@ private suspend fun pickWindowsNzbFile(dialogTitle: String): File? {
 private fun pickAwtFallbackBlocking(dialogTitle: String): File? {
     val activeFrame = Frame.getFrames().firstOrNull { it.isShowing }
     val dialog = FileDialog(activeFrame, dialogTitle, FileDialog.LOAD).apply {
-        file = "*.nzb"
+        file = "*.nzb;*.nzb.gz"
         filenameFilter = FilenameFilter { _, name ->
-            name.endsWith(".nzb", ignoreCase = true)
+            val lower = name.lowercase(Locale.ROOT)
+            lower.endsWith(".nzb") || lower.endsWith(".nzb.gz")
         }
         isVisible = true
     }
@@ -309,7 +315,7 @@ private interface ComDlg32 : StdCallLibrary {
 }
 
 private fun openModernWindowsNzbDialog(ownerHwnd: Pointer?, dialogTitle: String): File? {
-    val filterChars = "NZB (*.nzb)\u0000*.nzb\u0000*.*\u0000*.*\u0000\u0000".toCharArray()
+    val filterChars = "NZB (*.nzb, *.nzb.gz)\u0000*.nzb;*.gz\u0000*.*\u0000*.*\u0000\u0000".toCharArray()
     val filterMem = Memory(filterChars.size * 2L).apply { write(0L, filterChars, 0, filterChars.size) }
 
     val titleChars = (dialogTitle + "\u0000").toCharArray()
@@ -345,7 +351,7 @@ private fun openModernWindowsNzbDialog(ownerHwnd: Pointer?, dialogTitle: String)
     return selectedPath?.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.isFile }
 }
 
-private class DesktopLocalNzbServer(private val nzbFile: File) : Closeable {
+internal class DesktopLocalNzbServer(private val nzbFile: File) : Closeable {
     private val running = AtomicBoolean(true)
     private val token: String = ByteArray(16).also { SecureRandom().nextBytes(it) }
         .joinToString("") { "%02x".format(it) }
@@ -446,11 +452,17 @@ private data class StoredLocalNzbEntry(
     val lastOpenedAt: Long,
 )
 
-private class DesktopLocalNzbStore {
+internal class DesktopLocalNzbStore(
+    private val dir: File = DesktopStorage.rootDir.resolve("local_nzbs").toFile(),
+) {
     private val lock = Any()
-    private val dir = DesktopStorage.rootDir.resolve("local_nzbs").toFile().apply { mkdirs() }
-    private val indexFile = File(dir, "entries.json")
+    private val indexFile: File
     private val json = Json { ignoreUnknownKeys = true }
+
+    init {
+        dir.mkdirs()
+        indexFile = File(dir, "entries.json")
+    }
 
     companion object {
         private const val MAX_BYTES = 50L * 1024L * 1024L
@@ -487,6 +499,15 @@ private class DesktopLocalNzbStore {
 
     fun importFromFile(sourceFile: File): Result<LocalNzbEntry> = runCatching {
         if (!sourceFile.isFile) throw LocalNzbUserError(Res.string.local_nzb_error_cannot_read)
+        val compressedSize = sourceFile.length()
+        if (compressedSize <= 0L) throw LocalNzbUserError(Res.string.local_nzb_error_empty)
+        if (compressedSize > MAX_BYTES) throw LocalNzbUserError(Res.string.local_nzb_error_too_large)
+
+        val probe = ByteArray(16)
+        val probeLen = FileInputStream(sourceFile).use { it.read(probe) }
+        if (probeLen <= 0) throw LocalNzbUserError(Res.string.local_nzb_error_empty)
+        val isGzip = probe.startsWith(MAGIC_GZIP, probeLen)
+
         val tempFile = File(dir, "import-${System.nanoTime()}.tmp")
         try {
             val digest = MessageDigest.getInstance("SHA-256")
@@ -494,26 +515,46 @@ private class DesktopLocalNzbStore {
             val head = ByteArray(16)
             var headLen = 0
 
-            FileInputStream(sourceFile).use { stream ->
-                FileOutputStream(tempFile).use { out ->
-                    val buffer = ByteArray(32 * 1024)
-                    while (true) {
-                        val read = stream.read(buffer)
-                        if (read <= 0) break
-                        totalBytes += read
-                        if (totalBytes > MAX_BYTES) {
-                            throw LocalNzbUserError(Res.string.local_nzb_error_too_large)
-                        }
-                        if (headLen < head.size) {
-                            val toCopy = minOf(read, head.size - headLen)
-                            System.arraycopy(buffer, 0, head, headLen, toCopy)
-                            headLen += toCopy
-                        }
-                        digest.update(buffer, 0, read)
-                        out.write(buffer, 0, read)
-                    }
-                    out.flush()
+            val rawStream = FileInputStream(sourceFile)
+            val inputStream: InputStream = if (isGzip) {
+                try {
+                    GZIPInputStream(BufferedInputStream(rawStream, 32 * 1024))
+                } catch (_: IOException) {
+                    runCatching { rawStream.close() }
+                    throw LocalNzbUserError(Res.string.local_nzb_error_xml)
                 }
+            } else {
+                rawStream
+            }
+
+            try {
+                inputStream.use { stream ->
+                    FileOutputStream(tempFile).use { out ->
+                        val buffer = ByteArray(32 * 1024)
+                        while (true) {
+                            val read = stream.read(buffer)
+                            if (read <= 0) break
+                            totalBytes += read
+                            if (totalBytes > MAX_BYTES) {
+                                throw LocalNzbUserError(Res.string.local_nzb_error_too_large)
+                            }
+                            if (headLen < head.size) {
+                                val toCopy = minOf(read, head.size - headLen)
+                                System.arraycopy(buffer, 0, head, headLen, toCopy)
+                                headLen += toCopy
+                            }
+                            digest.update(buffer, 0, read)
+                            out.write(buffer, 0, read)
+                        }
+                        out.flush()
+                    }
+                }
+            } catch (e: LocalNzbUserError) {
+                throw e
+            } catch (_: ZipException) {
+                throw LocalNzbUserError(Res.string.local_nzb_error_xml)
+            } catch (_: EOFException) {
+                throw LocalNzbUserError(Res.string.local_nzb_error_xml)
             }
 
             if (totalBytes <= 0L) throw LocalNzbUserError(Res.string.local_nzb_error_empty)
@@ -523,6 +564,10 @@ private class DesktopLocalNzbStore {
             val id = digest.digest().take(12).joinToString("") { "%02x".format(it) }
             val fileName = "$id.nzb"
             val target = File(dir, fileName)
+            val displayName = sourceFile.name.let { rawName ->
+                if (rawName.lowercase(Locale.ROOT).endsWith(".nzb.gz")) rawName.dropLast(3) else rawName
+            }.ifBlank { fileName }
+
             synchronized(lock) {
                 if (target.isFile) {
                     tempFile.delete()
@@ -531,7 +576,7 @@ private class DesktopLocalNzbStore {
                 }
                 val entry = LocalNzbEntry(
                     id = id,
-                    displayName = sourceFile.name.ifBlank { fileName },
+                    displayName = displayName,
                     fileName = fileName,
                     sizeBytes = target.length(),
                     lastOpenedAt = System.currentTimeMillis(),

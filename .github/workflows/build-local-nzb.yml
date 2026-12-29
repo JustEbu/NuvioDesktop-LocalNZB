@@ -60,6 +60,17 @@ jobs:
           $webView2Root = Join-Path $env:RUNNER_TEMP "nuget\Microsoft.Web.WebView2.$env:WEBVIEW2_VERSION"
           "WEBVIEW2_ROOT=$webView2Root" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
+      - name: Run LocalNZB desktop tests
+        shell: pwsh
+        run: |
+          & .\gradlew.bat `
+            :composeApp:desktopTest `
+            --tests "com.nuvio.app.features.usenet.LocalNzbDesktopTest" `
+            "-Pnuvio.webview2.dir=$env:WEBVIEW2_ROOT" `
+            --no-configuration-cache `
+            --no-daemon `
+            --stacktrace
+
       - name: Build Windows MSI
         shell: pwsh
         run: |
@@ -99,8 +110,10 @@ jobs:
           SHORT_SHA="${GITHUB_SHA::7}"
           NOTES="Automatic Windows x64 MSI build with direct local NZB import (commit \`${SHORT_SHA}\`)."
           if gh release view "$TAG" >/dev/null 2>&1; then
+            git tag -f "$TAG" "$GITHUB_SHA"
+            git push -f origin "refs/tags/$TAG"
             gh release upload "$TAG" "$MSI" --clobber
             gh release edit "$TAG" --title "Latest LocalNZB Build (${SHORT_SHA})" --notes "$NOTES"
           else
-            gh release create "$TAG" "$MSI" --prerelease --title "Latest LocalNZB Build (${SHORT_SHA})" --notes "$NOTES"
+            gh release create "$TAG" "$MSI" --target "$GITHUB_SHA" --prerelease --title "Latest LocalNZB Build (${SHORT_SHA})" --notes "$NOTES"
           fi
