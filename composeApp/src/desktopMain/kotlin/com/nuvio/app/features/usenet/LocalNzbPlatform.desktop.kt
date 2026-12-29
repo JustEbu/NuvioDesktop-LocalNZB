@@ -49,6 +49,27 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import nuvio.composeapp.generated.resources.Res
+import nuvio.composeapp.generated.resources.local_nzb_error_7z
+import nuvio.composeapp.generated.resources.local_nzb_error_bad_root
+import nuvio.composeapp.generated.resources.local_nzb_error_cannot_read
+import nuvio.composeapp.generated.resources.local_nzb_error_empty
+import nuvio.composeapp.generated.resources.local_nzb_error_file_missing
+import nuvio.composeapp.generated.resources.local_nzb_error_gzip
+import nuvio.composeapp.generated.resources.local_nzb_error_import_failed
+import nuvio.composeapp.generated.resources.local_nzb_error_no_provider
+import nuvio.composeapp.generated.resources.local_nzb_error_no_root
+import nuvio.composeapp.generated.resources.local_nzb_error_no_segments
+import nuvio.composeapp.generated.resources.local_nzb_error_open_failed
+import nuvio.composeapp.generated.resources.local_nzb_error_pdf
+import nuvio.composeapp.generated.resources.local_nzb_error_player_unavailable
+import nuvio.composeapp.generated.resources.local_nzb_error_rar
+import nuvio.composeapp.generated.resources.local_nzb_error_too_large
+import nuvio.composeapp.generated.resources.local_nzb_error_xml
+import nuvio.composeapp.generated.resources.local_nzb_error_zip
+import nuvio.composeapp.generated.resources.local_nzb_open_title
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.getString
 import org.xml.sax.Attributes
 import org.xml.sax.EntityResolver
 import org.xml.sax.InputSource
@@ -58,6 +79,13 @@ import org.xml.sax.helpers.DefaultHandler
 internal actual object LocalNzbPlatform {
     actual val isSupported: Boolean
         get() = DesktopUsenetEngineBinary.isAvailable
+}
+
+private class LocalNzbUserError(val messageRes: StringResource, val arg: String? = null) : Exception()
+
+private suspend fun Throwable.toLocalNzbMessage(fallback: StringResource): String = when (this) {
+    is LocalNzbUserError -> if (arg != null) getString(messageRes, arg) else getString(messageRes)
+    else -> message?.takeIf { it.isNotBlank() } ?: getString(fallback)
 }
 
 @Composable
@@ -91,13 +119,13 @@ internal actual fun rememberLocalNzbController(): LocalNzbController {
                 opener(displayName, resolved)
             } else {
                 UsenetPlayback.release(resolved.url)
-                errorMessage = "Player konnte nicht geöffnet werden."
+                errorMessage = getString(Res.string.local_nzb_error_player_unavailable)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (err: Exception) {
             errorMessage = runCatching { UsenetPlayback.failureMessage(err) }
-                .getOrDefault(err.message ?: "NZB konnte nicht geöffnet werden.")
+                .getOrElse { err.toLocalNzbMessage(Res.string.local_nzb_error_open_failed) }
         } finally {
             localUrl?.let(LocalNzbBridge::unregisterLocalUrl)
             server?.close()
@@ -111,33 +139,34 @@ internal actual fun rememberLocalNzbController(): LocalNzbController {
             override val errorMessage: String? = errorMessage
 
             override fun openPicker() {
-                if (!LocalNzbPlatform.isSupported) {
-                    errorMessage = "Die Usenet-Engine ist auf diesem System nicht verfügbar."
-                    return
-                }
                 if (isLoading || isPicking) return
                 scope.launch {
+                    if (!LocalNzbPlatform.isSupported) {
+                        errorMessage = getString(Res.string.local_nzb_error_open_failed)
+                        return@launch
+                    }
                     isPicking = true
                     errorMessage = null
                     try {
-                        val selected = pickWindowsNzbFile() ?: return@launch
+                        val dialogTitle = getString(Res.string.local_nzb_open_title)
+                        val selected = pickWindowsNzbFile(dialogTitle) ?: return@launch
                         isLoading = true
                         val result = withContext(Dispatchers.IO) { store.importFromFile(selected) }
                         val entry = result.getOrElse { err ->
-                            errorMessage = err.message ?: "Fehler beim Importieren der NZB-Datei."
+                            errorMessage = err.toLocalNzbMessage(Res.string.local_nzb_error_import_failed)
                             return@launch
                         }
                         entries = store.listRecent()
                         val servers = UsenetRepository.sources().servers()
                         if (servers.isEmpty()) {
-                            errorMessage = "Bitte zuerst oben mindestens einen aktiven NNTP-Provider hinzufügen."
+                            errorMessage = getString(Res.string.local_nzb_error_no_provider)
                             return@launch
                         }
                         playFileLocked(entry.displayName, store.resolveFile(entry), servers)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (err: Exception) {
-                        errorMessage = err.message ?: "Fehler beim Importieren der NZB-Datei."
+                        errorMessage = err.toLocalNzbMessage(Res.string.local_nzb_error_import_failed)
                     } finally {
                         isPicking = false
                         isLoading = false
@@ -146,26 +175,26 @@ internal actual fun rememberLocalNzbController(): LocalNzbController {
             }
 
             override fun play(entry: LocalNzbEntry) {
-                if (!LocalNzbPlatform.isSupported) {
-                    errorMessage = "Die Usenet-Engine ist auf diesem System nicht verfügbar."
-                    return
-                }
                 if (isLoading || isPicking) return
-                val file = store.resolveFile(entry)
-                if (!file.isFile) {
-                    entries = store.listRecent()
-                    errorMessage = "Die gespeicherte NZB-Datei wurde nicht mehr gefunden."
-                    return
-                }
-                val servers = UsenetRepository.sources().servers()
-                if (servers.isEmpty()) {
-                    errorMessage = "Bitte zuerst oben mindestens einen aktiven NNTP-Provider hinzufügen."
-                    return
-                }
                 scope.launch {
+                    if (!LocalNzbPlatform.isSupported) {
+                        errorMessage = getString(Res.string.local_nzb_error_open_failed)
+                        return@launch
+                    }
                     isLoading = true
                     errorMessage = null
                     try {
+                        val file = store.resolveFile(entry)
+                        if (!file.isFile) {
+                            entries = store.listRecent()
+                            errorMessage = getString(Res.string.local_nzb_error_file_missing)
+                            return@launch
+                        }
+                        val servers = UsenetRepository.sources().servers()
+                        if (servers.isEmpty()) {
+                            errorMessage = getString(Res.string.local_nzb_error_no_provider)
+                            return@launch
+                        }
                         store.touch(entry)
                         entries = store.listRecent()
                         playFileLocked(entry.displayName, file, servers)
@@ -183,9 +212,9 @@ internal actual fun rememberLocalNzbController(): LocalNzbController {
     }
 }
 
-private suspend fun pickWindowsNzbFile(): File? {
+private suspend fun pickWindowsNzbFile(dialogTitle: String): File? {
     if (!Platform.isWindows()) {
-        return withContext(Dispatchers.IO) { pickAwtFallbackBlocking() }
+        return withContext(Dispatchers.IO) { pickAwtFallbackBlocking(dialogTitle) }
     }
     val ownerHwnd = withContext(Dispatchers.Main) {
         val activeFrame = Frame.getFrames().firstOrNull { it.isShowing }
@@ -193,11 +222,11 @@ private suspend fun pickWindowsNzbFile(): File? {
     }
     return suspendCancellableCoroutine { cont ->
         thread(isDaemon = true, name = "local-nzb-win-picker") {
-            val result = runCatching { openModernWindowsNzbDialog(ownerHwnd) }
+            val result = runCatching { openModernWindowsNzbDialog(ownerHwnd, dialogTitle) }
             if (result.isSuccess) {
                 cont.resume(result.getOrNull())
             } else {
-                runCatching { pickAwtFallbackBlocking() }
+                runCatching { pickAwtFallbackBlocking(dialogTitle) }
                     .onSuccess { cont.resume(it) }
                     .onFailure { cont.resume(null) }
             }
@@ -205,9 +234,9 @@ private suspend fun pickWindowsNzbFile(): File? {
     }
 }
 
-private fun pickAwtFallbackBlocking(): File? {
+private fun pickAwtFallbackBlocking(dialogTitle: String): File? {
     val activeFrame = Frame.getFrames().firstOrNull { it.isShowing }
-    val dialog = FileDialog(activeFrame, "NZB-Datei auswählen", FileDialog.LOAD).apply {
+    val dialog = FileDialog(activeFrame, dialogTitle, FileDialog.LOAD).apply {
         file = "*.nzb"
         filenameFilter = FilenameFilter { _, name ->
             name.endsWith(".nzb", ignoreCase = true)
@@ -279,11 +308,11 @@ private interface ComDlg32 : StdCallLibrary {
     }
 }
 
-private fun openModernWindowsNzbDialog(ownerHwnd: Pointer?): File? {
-    val filterChars = "NZB-Dateien (*.nzb)\u0000*.nzb\u0000Alle Dateien (*.*)\u0000*.*\u0000\u0000".toCharArray()
+private fun openModernWindowsNzbDialog(ownerHwnd: Pointer?, dialogTitle: String): File? {
+    val filterChars = "NZB (*.nzb)\u0000*.nzb\u0000*.*\u0000*.*\u0000\u0000".toCharArray()
     val filterMem = Memory(filterChars.size * 2L).apply { write(0L, filterChars, 0, filterChars.size) }
 
-    val titleChars = "NZB-Datei auswählen\u0000".toCharArray()
+    val titleChars = (dialogTitle + "\u0000").toCharArray()
     val titleMem = Memory(titleChars.size * 2L).apply { write(0L, titleChars, 0, titleChars.size) }
 
     val defExtChars = "nzb\u0000".toCharArray()
@@ -457,7 +486,7 @@ private class DesktopLocalNzbStore {
     }
 
     fun importFromFile(sourceFile: File): Result<LocalNzbEntry> = runCatching {
-        require(sourceFile.isFile) { "Konnte die Datei nicht öffnen." }
+        if (!sourceFile.isFile) throw LocalNzbUserError(Res.string.local_nzb_error_cannot_read)
         val tempFile = File(dir, "import-${System.nanoTime()}.tmp")
         try {
             val digest = MessageDigest.getInstance("SHA-256")
@@ -472,7 +501,9 @@ private class DesktopLocalNzbStore {
                         val read = stream.read(buffer)
                         if (read <= 0) break
                         totalBytes += read
-                        require(totalBytes <= MAX_BYTES) { "Datei ist größer als 50 MB." }
+                        if (totalBytes > MAX_BYTES) {
+                            throw LocalNzbUserError(Res.string.local_nzb_error_too_large)
+                        }
                         if (headLen < head.size) {
                             val toCopy = minOf(read, head.size - headLen)
                             System.arraycopy(buffer, 0, head, headLen, toCopy)
@@ -485,7 +516,7 @@ private class DesktopLocalNzbStore {
                 }
             }
 
-            require(totalBytes > 0L) { "Die Datei ist leer." }
+            if (totalBytes <= 0L) throw LocalNzbUserError(Res.string.local_nzb_error_empty)
             checkUnsupportedFormat(head, headLen)
             validateNzbXml(tempFile)
 
@@ -528,16 +559,12 @@ private class DesktopLocalNzbStore {
 
     private fun checkUnsupportedFormat(head: ByteArray, length: Int) {
         when {
-            head.startsWith(MAGIC_GZIP, length) ->
-                error("Das ist eine komprimierte .gz/.nzb.gz-Datei – bitte zuerst entpacken.")
+            head.startsWith(MAGIC_GZIP, length) -> throw LocalNzbUserError(Res.string.local_nzb_error_gzip)
             head.startsWith(MAGIC_ZIP, length) || head.startsWith(MAGIC_ZIP_EMPTY, length) ->
-                error("Das ist eine ZIP-Datei – bitte die .nzb-Datei zuerst entpacken.")
-            head.startsWith(MAGIC_RAR, length) ->
-                error("Das ist ein RAR-Archiv – bitte die .nzb-Datei zuerst entpacken.")
-            head.startsWith(MAGIC_7Z, length) ->
-                error("Das ist ein 7z-Archiv – bitte die .nzb-Datei zuerst entpacken.")
-            head.startsWith(MAGIC_PDF, length) ->
-                error("Das ist eine PDF-Datei und keine .nzb-Datei.")
+                throw LocalNzbUserError(Res.string.local_nzb_error_zip)
+            head.startsWith(MAGIC_RAR, length) -> throw LocalNzbUserError(Res.string.local_nzb_error_rar)
+            head.startsWith(MAGIC_7Z, length) -> throw LocalNzbUserError(Res.string.local_nzb_error_7z)
+            head.startsWith(MAGIC_PDF, length) -> throw LocalNzbUserError(Res.string.local_nzb_error_pdf)
         }
     }
 
@@ -586,13 +613,13 @@ private class DesktopLocalNzbStore {
         } catch (e: SAXException) {
             val msg = e.message.orEmpty()
             if (msg.startsWith("INVALID_ROOT:")) {
-                error("Das ist keine gültige NZB-Datei (Root-Element ist <${msg.removePrefix("INVALID_ROOT:")}>).")
+                throw LocalNzbUserError(Res.string.local_nzb_error_bad_root, msg.removePrefix("INVALID_ROOT:"))
             }
-            error("Ungültige oder beschädigte NZB-Datei (XML-Fehler).")
+            throw LocalNzbUserError(Res.string.local_nzb_error_xml)
         }
 
-        require(sawRoot) { "Die Datei enthält kein <nzb>-Element." }
-        require(hasFile && hasSegment) { "Die NZB-Datei enthält keine gültigen Datei- oder Segment-Einträge." }
+        if (!sawRoot) throw LocalNzbUserError(Res.string.local_nzb_error_no_root)
+        if (!hasFile || !hasSegment) throw LocalNzbUserError(Res.string.local_nzb_error_no_segments)
     }
 
     private fun moveAtomically(tempFile: File, target: File) {

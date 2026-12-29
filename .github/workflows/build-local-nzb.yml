@@ -1,24 +1,28 @@
-name: Windows x64 MSI Build
+name: Build LocalNZB Windows MSI
 
 on:
+  push:
+    branches: [Dev]
+    paths-ignore:
+      - '**.md'
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
-  group: windows-msi-${{ github.ref }}
+  group: build-local-nzb-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  windows:
-    name: Windows x64 MSI
+  build-and-release:
+    name: Build & Publish Windows x64 MSI
     runs-on: windows-2022
     env:
       WEBVIEW2_VERSION: 1.0.4078.44
 
     steps:
-      - name: Check out source
+      - name: Checkout
         uses: actions/checkout@v6
 
       - name: Fetch Windows runtime (Git LFS)
@@ -67,10 +71,36 @@ jobs:
             --no-daemon `
             --stacktrace
 
-      - name: Upload MSI
+      - name: Prepare MSI file
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem "composeApp\build\compose\release-msis\*.msi" | Select-Object -First 1
+          if ($null -eq $msi) {
+            throw "No MSI file found in composeApp\build\compose\release-msis"
+          }
+          Copy-Item $msi.FullName "NuvioDesktop-LocalNZB-windows-x64.msi" -Force
+
+      - name: Upload artifact (90 days)
         uses: actions/upload-artifact@v7
         with:
-          name: nuvio-desktop-windows-x64-msi
-          path: composeApp/build/compose/release-msis/*.msi
+          name: NuvioDesktop-LocalNZB-windows-x64
+          path: NuvioDesktop-LocalNZB-windows-x64.msi
+          archive: false
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 90
+
+      - name: Publish to rolling release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="latest-local-nzb"
+          MSI="NuvioDesktop-LocalNZB-windows-x64.msi"
+          SHORT_SHA="${GITHUB_SHA::7}"
+          NOTES="Automatic Windows x64 MSI build with direct local NZB import (commit \`${SHORT_SHA}\`)."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$MSI" --clobber
+            gh release edit "$TAG" --title "Latest LocalNZB Build (${SHORT_SHA})" --notes "$NOTES"
+          else
+            gh release create "$TAG" "$MSI" --prerelease --title "Latest LocalNZB Build (${SHORT_SHA})" --notes "$NOTES"
+          fi
