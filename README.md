@@ -24,37 +24,15 @@
 
 ## Get the Windows installer
 
-- Download the latest Windows x64 `.msi` from **[Releases → `latest-local-nzb`](https://github.com/JustEbu/NuvioDesktop-LocalNZB/releases/tag/latest-local-nzb)** *(never expires, updated automatically by GitHub Actions)*.
+- Download the latest Windows x64 `.msi` from **[Releases → `latest-local-nzb`](https://github.com/JustEbu/NuvioDesktop-LocalNZB/releases/tag/latest-local-nzb)** *(never expires, built and updated automatically via GitHub Actions)*.
 - In the app, go to **Settings → Usenet** and add at least one **NNTP provider** (no indexer required).
 - Open the **Search** tab and click **Open NZB file**.
 - *(Note: Unsigned fork builds may be blocked on Windows 11 if Smart App Control is enabled.)*
 
 For the original unmodified app (Windows, macOS, and Linux), please use the official **[NuvioMedia/NuvioDesktop](https://github.com/NuvioMedia/NuvioDesktop)** repository.
 
-## Build from source
-
-### Option 1: GitHub Actions (no local SDK required)
-
-1. Go to **[Actions → Build LocalNZB Windows MSI](https://github.com/JustEbu/NuvioDesktop-LocalNZB/actions/workflows/build-local-nzb.yml)**.
-2. Click **Run workflow** on branch `Dev` (or push to `Dev`).
-3. Download the `.msi` from the `latest-local-nzb` release or from the workflow artifacts (retained for 90 days).
-
-### Option 2: Local Desktop build
-
-```powershell
-git clone https://github.com/JustEbu/NuvioDesktop-LocalNZB.git
-cd NuvioDesktop-LocalNZB
-.\gradlew.bat :composeApp:run
-```
-
-To package a Windows MSI locally:
-
-```powershell
-.\gradlew.bat :composeApp:packageReleaseMsi --rerun-tasks
-```
-
 ## Credits & License
 
-Built on Kotlin Multiplatform and Compose Multiplatform from **[NuvioMedia/NuvioDesktop](https://github.com/NuvioMedia/NuvioDesktop)**.
+Built on Kotlin Multiplatform and Compose Multiplatform based on **[NuvioMedia/NuvioDesktop](https://github.com/NuvioMedia/NuvioDesktop)**.
 
 [GNU General Public License v3.0](./LICENSE)
