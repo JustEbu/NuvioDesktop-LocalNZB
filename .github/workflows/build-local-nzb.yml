@@ -74,8 +74,19 @@ jobs:
       - name: Build Windows MSI
         shell: pwsh
         run: |
+          $verProps = Get-Content "composeApp\Configuration\DesktopVersion.properties" -Raw
+          $m = [regex]::Match($verProps, '(?m)^VERSION_NAME=([0-9]+)\.([0-9]+)\.([0-9]+)')
+          if (-not $m.Success) { throw "Could not parse VERSION_NAME" }
+          $major = [int]$m.Groups[1].Value
+          $minor = [int]$m.Groups[2].Value
+          $patch = [int]$m.Groups[3].Value + [int]$env:GITHUB_RUN_NUMBER
+          $forkVersionName = "$major.$minor.$patch-local.$env:GITHUB_RUN_NUMBER"
+          $forkVersionCode = 1000 + [int]$env:GITHUB_RUN_NUMBER
+          Write-Host "Building MSI version: $major.$minor.$patch ($forkVersionName)"
           & .\gradlew.bat `
             :composeApp:packageReleaseMsi `
+            "-Pnuvio.desktop.versionName=$forkVersionName" `
+            "-Pnuvio.desktop.versionCode=$forkVersionCode" `
             "-Pnuvio.webview2.dir=$env:WEBVIEW2_ROOT" `
             "-Pcompose.desktop.packaging.checkJdkVendor=false" `
             --no-configuration-cache `
