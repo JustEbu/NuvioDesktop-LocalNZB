@@ -1,54 +1,104 @@
 package com.nuvio.app.features.watchprogress
 
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import co.touchlab.kermit.Logger
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import com.nuvio.app.core.auth.AuthRepository
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import com.nuvio.app.core.auth.AuthState
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import com.nuvio.app.core.tracking.ensureTrackingProvidersRegistered
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import com.nuvio.app.features.addons.AddonManifest
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import com.nuvio.app.features.addons.AddonRepository
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import com.nuvio.app.features.addons.AddonsUiState
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import com.nuvio.app.features.addons.enabledAddons
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import com.nuvio.app.features.details.MetaDetails
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import com.nuvio.app.features.details.MetaDetailsRepository
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import com.nuvio.app.features.player.PlayerPlaybackSnapshot
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import com.nuvio.app.features.profiles.ProfilePreload
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import com.nuvio.app.features.profiles.ProfileRepository
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import com.nuvio.app.features.servers.ServerItemRef
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import com.nuvio.app.features.tracking.TrackingProgressProvider
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import com.nuvio.app.features.tracking.TrackingProgressSnapshot
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import com.nuvio.app.features.tracking.TrackingProviderId
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import com.nuvio.app.features.tracking.TrackingProviderRegistry
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import com.nuvio.app.features.tracking.TrackingSettingsRepository
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import com.nuvio.app.features.tracking.localCompletionThresholdFor
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import com.nuvio.app.features.tracking.WatchProgressSource
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import com.nuvio.app.features.tracking.effectiveWatchProgressSource
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import com.nuvio.app.features.tracking.providerId
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import com.nuvio.app.features.watching.application.WatchingActions
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import com.nuvio.app.features.watching.domain.completionFractionFor
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import com.nuvio.app.features.watching.sync.ProgressDeltaEvent
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import com.nuvio.app.features.watching.sync.ProgressSyncRecord
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import com.nuvio.app.features.watching.sync.ProgressSyncAdapter
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import com.nuvio.app.features.watching.sync.SupabaseProgressSyncAdapter
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import kotlinx.coroutines.CancellationException
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import kotlinx.coroutines.CoroutineStart
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import kotlinx.coroutines.CoroutineScope
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import kotlinx.coroutines.Dispatchers
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import kotlinx.coroutines.Job
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import kotlinx.coroutines.SupervisorJob
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import kotlinx.coroutines.channels.Channel
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import kotlinx.coroutines.delay
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import kotlinx.coroutines.flow.collectLatest
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import kotlinx.coroutines.flow.MutableStateFlow
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import kotlinx.coroutines.flow.StateFlow
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import kotlinx.coroutines.flow.asStateFlow
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import kotlinx.coroutines.ensureActive
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import kotlinx.coroutines.launch
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import kotlinx.coroutines.withContext
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import kotlinx.atomicfu.locks.SynchronizedObject
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import kotlinx.atomicfu.locks.synchronized
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import kotlinx.coroutines.sync.Mutex
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import kotlinx.coroutines.sync.Semaphore
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import kotlinx.coroutines.sync.withLock
+import com.nuvio.app.features.usenet.LOCAL_NZB_ADDON_ID
 import kotlinx.coroutines.sync.withPermit
 
 private const val WATCH_PROGRESS_METADATA_RESOLUTION_CONCURRENCY = 4
@@ -1362,6 +1412,7 @@ object WatchProgressRepository {
         syncRemote: Boolean,
         contentEndPercent: Double? = null,
     ) {
+        if (session.parentMetaId.startsWith("$LOCAL_NZB_ADDON_ID:")) return
         val targetProfileId = session.profileId
         val positionMs = snapshot.positionMs.coerceAtLeast(0L)
         val durationMs = snapshot.durationMs.coerceAtLeast(0L)
@@ -1801,17 +1852,18 @@ object WatchProgressRepository {
 
     private fun replaceLocalEntries(entries: Collection<WatchProgressEntry>) {
         synchronized(entriesLock) {
-            entriesByProgressKey = entries.newestByProgressKey().toMutableMap()
+            entriesByProgressKey = entries.filterNot { it.parentMetaId.startsWith("$LOCAL_NZB_ADDON_ID:") }.newestByProgressKey().toMutableMap()
         }
     }
 
     private fun replaceLocalEntries(entries: Map<String, WatchProgressEntry>) {
         synchronized(entriesLock) {
-            entriesByProgressKey = entries.values.newestByProgressKey().toMutableMap()
+            entriesByProgressKey = entries.values.filterNot { it.parentMetaId.startsWith("$LOCAL_NZB_ADDON_ID:") }.newestByProgressKey().toMutableMap()
         }
     }
 
     private fun upsertLocalEntry(entry: WatchProgressEntry) {
+        if (entry.parentMetaId.startsWith("$LOCAL_NZB_ADDON_ID:")) return
         synchronized(entriesLock) {
             val resolvedEntry = entry.withResolvedProgressKey()
             entriesByProgressKey[resolvedEntry.resolvedProgressKey()] = resolvedEntry
